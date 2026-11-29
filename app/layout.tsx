@@ -3,7 +3,7 @@ import Header from "./Header";
 
 export const metadata = {
   title: "West Coast Clothing Co.",
-  description: "Minimalist coastal apparel and accessories.",
+  description: "Men's & Women's Clothing, Shoes & Accessories",
 };
 
 export default function RootLayout({
@@ -17,7 +17,6 @@ export default function RootLayout({
         <Header />
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           {children}
-          Impact-Site-Verification: aa365c82-a8cc-4119-8bd5-a233bb92b85b
         </main>
       </body>
     </html>
