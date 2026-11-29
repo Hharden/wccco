@@ -50,12 +50,12 @@ function HeaderContent() {
 
         {/* Navigation Bar Row */}
         <div className="flex items-center gap-1 py-2 overflow-x-visible border-t border-neutral-100">
-          <button
-            onClick={() => handleNavigate("all")}
-            className="px-3 py-1.5 rounded-md text-xs font-medium text-neutral-700 hover:bg-neutral-100 transition whitespace-nowrap"
-          >
-            All Products
-          </button>
+        <Link
+  href="/products"
+  className="px-3 py-1.5 rounded-md text-xs font-medium text-neutral-700 hover:bg-neutral-100 transition whitespace-nowrap"
+>
+  Shop All
+</Link>
 
           {CATEGORY_TREE.map((section: Section) => (
             <div
