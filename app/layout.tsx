@@ -1,10 +1,14 @@
+import type { Metadata } from "next";
 import Script from "next/script";
 import "./globals.css";
 import Header from "./Header";
 
-export const metadata = {
+export const metadata: Metadata = {
   title: "West Coast Clothing Co.",
   description: "Men's & Women's Clothing, Shoes & Accessories",
+  other: {
+    "p:domain_verify": "efc557b1c9fe393327a3d79453b560f0",
+  },
 };
 
 export default function RootLayout({
