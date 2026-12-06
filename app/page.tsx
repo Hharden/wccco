@@ -14,8 +14,38 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 const safeCategoryTree = Array.isArray(CATEGORY_TREE) ? CATEGORY_TREE : [];
 
-// Helper function to dynamically read all guides/articles from content/articles
-async function getFeaturedGuides() {
+// 1. Select exact article slugs (matching app/content/articles/<slug>.mdx) for slots 1–8.
+// Leave a slot as "" to auto-fill from remaining articles in app/content/articles.
+const FEATURED_ARTICLE_SLUGS: string[] = [
+  "fun-gifts-for-him-that-arent-boring", // Slot 1 (Top Left)
+  "holiday-office-party-outfits-for-women-polished-yet-festive-looks-for-work-celebrations", // Slot 2 (Top Right)
+  "the-best-practical-gifts-for-outdoorsmen-craftsmen-and-adventurers", // Slot 3 (Before Category Block 1 - Left)
+  "dark-holiday-dressing-how-to-wear-dark-colors-to-holiday-parties-womens-edition", // Slot 4 (Before Category Block 1 - Right)
+  "top-20-under-20-mens-winter-accessories", // Slot 5 (Before Category Block 2 - Left)
+  "womens-holiday-guide-what-to-wear-to-a-casual-chic-holiday-party-when-you-want-to-stand-out", // Slot 6 (Before Category Block 2 - Right)
+  "the-best-mens-boxer-briefs-with-cool-designs-and-bold-prints", // Slot 7 (Before Category Block 3 - Left)
+  "the-all-black-holiday-edit-elevated-womens-dark-clothing-and-apparel-layers-for-winter-nights", // Slot 8 (Before Category Block 3 - Right)
+];
+
+// 2. Select 3 category or subcategory slugs from CATEGORY_TREE for the 3 stacked blocks.
+// Leave any entry as "" to auto-fill a distinct subcategory from CATEGORY_TREE.
+const SELECTED_CATEGORY_SLUGS: [string, string, string] = ["mens-jackets-coats", "womens-coats-jackets-vests", "mens-shirts-tops"];
+
+interface GuideItem {
+  slug: string;
+  title: string;
+  description: string;
+  coverImage: string;
+}
+
+interface CategoryBlock {
+  name: string;
+  slug: string;
+  fullUrl: string;
+  products: any[];
+}
+
+async function getAllGuides(): Promise<GuideItem[]> {
   const articlesDirectory = path.join(process.cwd(), "app", "content", "articles");
 
   if (!fs.existsSync(articlesDirectory)) {
@@ -23,8 +53,8 @@ async function getFeaturedGuides() {
   }
 
   const filenames = fs.readdirSync(articlesDirectory);
-  
-  const articles = filenames
+
+  return filenames
     .filter((filename) => filename.endsWith(".mdx"))
     .map((filename) => {
       const slug = filename.replace(/\.mdx$/, "");
@@ -39,11 +69,33 @@ async function getFeaturedGuides() {
         coverImage: data.coverImage || "",
       };
     });
-
-  return articles;
 }
 
-// Helper function to resolve human-readable category name from URL parameters
+function resolveSelectedGuides(allGuides: GuideItem[], slots: string[]): GuideItem[] {
+  const bySlug = new Map(allGuides.map((g) => [g.slug, g]));
+  const usedSlugs = new Set<string>();
+  const resolved: GuideItem[] = [];
+
+  for (const rawSlug of slots) {
+    const cleanSlug = rawSlug.trim();
+    if (cleanSlug && bySlug.has(cleanSlug) && !usedSlugs.has(cleanSlug)) {
+      const match = bySlug.get(cleanSlug)!;
+      usedSlugs.add(match.slug);
+      resolved.push(match);
+    }
+  }
+
+  for (const guide of allGuides) {
+    if (resolved.length >= slots.length) break;
+    if (!usedSlugs.has(guide.slug)) {
+      usedSlugs.add(guide.slug);
+      resolved.push(guide);
+    }
+  }
+
+  return resolved;
+}
+
 function getCategoryTitle(
   section?: string,
   category?: string,
@@ -73,7 +125,150 @@ function getCategoryTitle(
   return "Shop Men's & Womens Clothing, Shoes & Accessories";
 }
 
-// 1. Next.js 15 Dynamic Metadata Generator (SEO Tab Titles)
+function findCategoryMeta(targetSlug: string) {
+  for (const sec of safeCategoryTree) {
+    for (const cat of sec?.categories || []) {
+      const foundSub = (cat?.subcategories || []).find((s) => s.slug === targetSlug);
+      if (foundSub) {
+        return {
+          name: foundSub.name,
+          slug: foundSub.slug,
+          filterType: "subcategory" as const,
+          fullUrl: `/category/${sec.slug}/${cat.slug}/${foundSub.slug}`,
+        };
+      }
+    }
+  }
+
+  for (const sec of safeCategoryTree) {
+    const foundCat = (sec?.categories || []).find((c) => c.slug === targetSlug);
+    if (foundCat) {
+      return {
+        name: foundCat.name,
+        slug: foundCat.slug,
+        filterType: "category" as const,
+        fullUrl: `/category/${sec.slug}/${foundCat.slug}`,
+      };
+    }
+  }
+
+  const foundSec = safeCategoryTree.find((s) => s.slug === targetSlug);
+  if (foundSec) {
+    return {
+      name: foundSec.name,
+      slug: foundSec.slug,
+      filterType: "section" as const,
+      fullUrl: `/category/${foundSec.slug}`,
+    };
+  }
+
+  return null;
+}
+
+function getProductsForCategory(
+  masterPool: any[],
+  meta: NonNullable<ReturnType<typeof findCategoryMeta>>
+) {
+  if (meta.filterType === "subcategory") {
+    return masterPool
+      .filter((p) => {
+        const subValue = p["subcategory.slug"] || p.subcategory_slug || p.subcategory;
+        return subValue === meta.slug;
+      })
+      .slice(0, 8);
+  }
+
+  if (meta.filterType === "category") {
+    return masterPool
+      .filter((p) => {
+        const catValue = p["category.slug"] || p.category_slug || p.category;
+        const tags = Array.isArray(p.tags) ? p.tags : [];
+        return catValue === meta.slug || tags.includes(meta.slug);
+      })
+      .slice(0, 8);
+  }
+
+  return masterPool.filter((p) => p.section === meta.slug).slice(0, 8);
+}
+
+function ArticleBannerPair({
+  guides,
+  compact = false,
+}: {
+  guides: GuideItem[];
+  compact?: boolean;
+}) {
+  if (!guides.length) return null;
+
+  return (
+    <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      {guides.map((guide) => (
+        <div
+          key={guide.slug}
+          className={`relative rounded-2xl overflow-hidden bg-neutral-900 text-white group flex flex-col justify-end ${
+            compact ? "h-64" : "h-80"
+          }`}
+        >
+          {guide.coverImage && (
+            <img
+              src={guide.coverImage}
+              alt={guide.title}
+              className="absolute inset-0 w-full h-full object-cover opacity-60 group-hover:scale-105 transition duration-500"
+            />
+          )}
+          <div
+            className={`absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-black/80 via-black/30 to-transparent ${
+              compact ? "p-6" : "p-6 sm:p-8"
+            }`}
+          >
+            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+              Featured Guide
+            </span>
+            <h2
+              className={
+                compact ? "text-lg font-bold mt-1" : "text-xl sm:text-2xl font-bold mt-1"
+              }
+            >
+              {guide.title}
+            </h2>
+            {!compact && guide.description && (
+              <p className="text-xs sm:text-sm text-neutral-300 mt-2 line-clamp-2">
+                {guide.description}
+              </p>
+            )}
+            <Link
+              href={`/articles/${guide.slug}`}
+              className={`inline-flex items-center font-semibold text-white hover:underline ${
+                compact ? "mt-2 text-xs" : "mt-3 text-sm"
+              }`}
+            >
+              Read Guide &rarr;
+            </Link>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function StackedProductGrid({ products }: { products: any[] }) {
+  if (!products.length) {
+    return (
+      <p className="text-xs text-neutral-500">
+        No products available in this section right now.
+      </p>
+    );
+  }
+
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+      {products.map((product) => (
+        <ProductCard key={product.id} product={product} />
+      ))}
+    </div>
+  );
+}
+
 export async function generateMetadata({
   searchParams,
 }: {
@@ -96,7 +291,6 @@ export async function generateMetadata({
   };
 }
 
-// 2. Main Page Component
 export default async function Home({
   searchParams,
 }: {
@@ -108,27 +302,16 @@ export default async function Home({
 }) {
   const resolvedParams = await searchParams;
   const { section, category, subcategory } = resolvedParams || {};
-
-  // Resolve active header title from category tree
   const currentTitle = getCategoryTitle(section, category, subcategory);
 
-  // If user is browsing with filters, respect the filter query
-  let query = supabase.from("products").select("*");
-  if (subcategory) {
-    query = query.or(`subcategory.eq.${subcategory},subcategory_slug.eq.${subcategory},"subcategory.slug".eq.${subcategory}`);
-  } else if (category && category !== "all") {
-    query = query.or(`category.eq.${category},tags.cs.{${category}}`);
-  } else if (section) {
-    query = query.eq("section", section);
-  }
-  const { data: filteredProducts } = await query;
+  const allGuides = await getAllGuides();
+  const selectedGuides = resolveSelectedGuides(allGuides, FEATURED_ARTICLE_SLUGS);
 
-  // Dynamically fetch all guides from the file system
-  const allGuides = await getFeaturedGuides();
-  const heroGuides = allGuides.slice(0, 2);
-  const secondaryGuides = allGuides.slice(2, 4);
+  const topPair = selectedGuides.slice(0, 2);
+  const midPair1 = selectedGuides.slice(2, 4);
+  const midPair2 = selectedGuides.slice(4, 6);
+  const midPair3 = selectedGuides.slice(6, 8);
 
-  // 1. Fetch master product pool sorted strictly by newest added first
   const { data: allProductsPool } = await supabase
     .from("products")
     .select("*")
@@ -136,220 +319,178 @@ export default async function Home({
 
   const masterPool = allProductsPool || [];
 
-  // Shuffle master pool to pick random items safely for Featured Picks
-  const shuffledMaster = [...masterPool].sort(() => 0.5 - Math.random());
-  const featuredPicksProducts = shuffledMaster.slice(0, 8);
-
-  // 2. Latest Men's Section (top 8 newest men's items in the database)
   const mensProducts = masterPool
     .filter((p) => p.section === "mens")
     .slice(0, 8);
 
-  // 3. Latest Women's Section (top 8 newest women's items in the database)
   const womensProducts = masterPool
     .filter((p) => p.section === "womens")
     .slice(0, 8);
 
-  // 4. Random Subcategory Section mapped using exact CATEGORY_TREE hierarchy
-  const subcategoryList: {
-    sectionSlug: string;
-    categorySlug: string;
-    subSlug: string;
-    name: string;
-    fullUrl: string;
-  }[] = [];
+  // Build 3 distinct selected category blocks
+  const usedCategorySlugs = new Set<string>();
+  const fallbackSubcategories: NonNullable<ReturnType<typeof findCategoryMeta>>[] = [];
 
-  safeCategoryTree.forEach((sec) => {
-    (sec?.categories || []).forEach((cat) => {
-      (cat?.subcategories || []).forEach((sub) => {
-        subcategoryList.push({
-          sectionSlug: sec.slug,
-          categorySlug: cat.slug,
-          subSlug: sub.slug,
-          name: sub.name,
-          fullUrl: `/category/${sec.slug}/${cat.slug}/${sub.slug}`,
-        });
-      });
-    });
+  for (const sec of safeCategoryTree) {
+    for (const cat of sec?.categories || []) {
+      for (const sub of cat?.subcategories || []) {
+        const meta = findCategoryMeta(sub.slug);
+        if (meta) fallbackSubcategories.push(meta);
+      }
+    }
+  }
+
+  const categoryBlocks: CategoryBlock[] = SELECTED_CATEGORY_SLUGS.map((rawSlug) => {
+    let meta = rawSlug.trim() ? findCategoryMeta(rawSlug.trim()) : null;
+
+    if (!meta || usedCategorySlugs.has(meta.slug)) {
+      meta =
+        fallbackSubcategories.find((item) => !usedCategorySlugs.has(item.slug)) || null;
+    }
+
+    if (!meta) {
+      return {
+        name: "Featured Collection",
+        slug: "featured",
+        fullUrl: "/",
+        products: masterPool.slice(0, 8),
+      };
+    }
+
+    usedCategorySlugs.add(meta.slug);
+
+    return {
+      name: meta.name,
+      slug: meta.slug,
+      fullUrl: meta.fullUrl,
+      products: getProductsForCategory(masterPool, meta),
+    };
   });
 
-  const randomSubObj = subcategoryList.length > 0 
-    ? subcategoryList[Math.floor(Math.random() * subcategoryList.length)]
-    : { sectionSlug: "mens", categorySlug: "mens-clothing", subSlug: "mens-sweatshirts-hoodies", name: "Sweatshirts & Hoodies", fullUrl: "/category/mens/mens-clothing/mens-sweatshirts-hoodies" };
-
-  const randomSubTitle = randomSubObj.name;
-  const randomSubUrl = randomSubObj.fullUrl;
-  const randomSubSlug = randomSubObj.subSlug;
-
-  // Precisely filter masterPool in memory to guarantee 100% matching products for the random subcategory
-  const bottomSectionProducts = masterPool
-    .filter((p) => {
-      const subValue = p["subcategory.slug"] || p.subcategory_slug || p.subcategory;
-      return subValue === randomSubSlug;
-    })
-    .slice(0, 8);
+  const [catBlock1, catBlock2, catBlock3] = categoryBlocks;
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-16">
-      
       {/* Header Banner */}
       <div>
-        <h1 className="text-3xl font-bold text-neutral-900">
-          {currentTitle}
-        </h1>
+        <h1 className="text-3xl font-bold text-neutral-900">{currentTitle}</h1>
         <p className="text-sm text-neutral-500 mt-1">
           Handpicked west-coast inspired style clothing and outdoor essentials.
         </p>
       </div>
 
-      {/* 1. Hero Guides */}
-      {heroGuides.length > 0 && (
+      {/* [Selected Article/Banner 1] [Selected Article/Banner 2] */}
+      <ArticleBannerPair guides={topPair} />
+
+      {/* 8x Latest Men's Items (Stacked 4 per row) */}
+      <section>
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h2 className="text-2xl font-bold text-neutral-900">Latest Men&apos;s</h2>
+            <p className="text-xs text-neutral-500">
+              Newly added gear built for rugged coastal exploration.
+            </p>
+          </div>
+          <Link
+            href="/category/mens"
+            className="text-xs font-semibold text-emerald-800 hover:underline"
+          >
+            Shop All Men&apos;s &rarr;
+          </Link>
+        </div>
+        <StackedProductGrid products={mensProducts} />
+      </section>
+
+      {/* 8x Latest Women's Items (Stacked 4 per row) */}
+      <section>
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h2 className="text-2xl font-bold text-neutral-900">Latest Women&apos;s</h2>
+            <p className="text-xs text-neutral-500">
+              Newly added minimalist style meets technical performance.
+            </p>
+          </div>
+          <Link
+            href="/category/womens"
+            className="text-xs font-semibold text-emerald-800 hover:underline"
+          >
+            Shop All Women&apos;s &rarr;
+          </Link>
+        </div>
+        <StackedProductGrid products={womensProducts} />
+      </section>
+
+      {/* [Selected Article/Banner 3] [Selected Article/Banner 4] */}
+      <ArticleBannerPair guides={midPair1} compact />
+
+      {/* 8x Selected Category 1 (Stacked 4 per Row) */}
+      {catBlock1 && (
         <section>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {heroGuides.map((guide) => (
-              <div
-                key={guide.slug}
-                className="relative rounded-2xl overflow-hidden bg-neutral-900 text-white group h-80 flex flex-col justify-end"
-              >
-                {guide.coverImage && (
-                  <img
-                    src={guide.coverImage}
-                    alt={guide.title}
-                    className="absolute inset-0 w-full h-full object-cover opacity-60 group-hover:scale-105 transition duration-500"
-                  />
-                )}
-                <div className="absolute inset-0 p-6 sm:p-8 flex flex-col justify-end bg-gradient-to-t from-black/80 via-black/30 to-transparent">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-                    Featured Guide
-                  </span>
-                  <h2 className="text-xl sm:text-2xl font-bold mt-1">
-                    {guide.title}
-                  </h2>
-                  <p className="text-xs sm:text-sm text-neutral-300 mt-2 line-clamp-2">
-                    {guide.description}
-                  </p>
-                  <Link
-                    href={`/articles/${guide.slug}`}
-                    className="mt-3 inline-flex items-center text-sm font-semibold text-white hover:underline"
-                  >
-                    Read Guide &rarr;
-                  </Link>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* 2. Featured Picks */}
-      <section>
-        <div className="mb-4">
-          <h2 className="text-2xl font-bold text-neutral-900">Featured Picks</h2>
-          <p className="text-xs text-neutral-500">Handpicked essentials for the season.</p>
-        </div>
-        <div className="flex gap-4 sm:gap-6 overflow-x-auto snap-x snap-mandatory pb-4 scrollbar-none">
-          {featuredPicksProducts.map((product) => (
-            <div key={product.id} className="w-60 sm:w-68 md:w-72 flex-shrink-0 snap-start">
-              <ProductCard product={product} />
+          <div className="flex items-center justify-between tracking-tight mb-4">
+            <div>
+              <h2 className="text-2xl font-bold text-neutral-900">{catBlock1.name}</h2>
+              <p className="text-xs text-neutral-500">
+                Handpicked recent selections from our catalog.
+              </p>
             </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 3. Category Section 1: Latest Men's */}
-      <section>
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-2xl font-bold text-neutral-900">Latest Men's</h2>
-            <p className="text-xs text-neutral-500">Newly added gear built for rugged coastal exploration.</p>
-          </div>
-          <Link href="/category/mens" className="text-xs font-semibold text-emerald-800 hover:underline">
-            Shop All Men's &rarr;
-          </Link>
-        </div>
-        <div className="flex gap-4 sm:gap-6 overflow-x-auto snap-x snap-mandatory pb-4 scrollbar-none">
-          {mensProducts.map((product) => (
-            <div key={product.id} className="w-60 sm:w-68 md:w-72 flex-shrink-0 snap-start">
-              <ProductCard product={product} />
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 4. Category Section 2: Latest Women's */}
-      <section>
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-2xl font-bold text-neutral-900">Latest Women's</h2>
-            <p className="text-xs text-neutral-500">Newly added minimalist style meets technical performance.</p>
-          </div>
-          <Link href="/category/womens" className="text-xs font-semibold text-emerald-800 hover:underline">
-            Shop All Women's &rarr;
-          </Link>
-        </div>
-        <div className="flex gap-4 sm:gap-6 overflow-x-auto snap-x snap-mandatory pb-4 scrollbar-none">
-          {womensProducts.map((product) => (
-            <div key={product.id} className="w-60 sm:w-68 md:w-72 flex-shrink-0 snap-start">
-              <ProductCard product={product} />
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 5. Mid-Page: Secondary Dynamic Guide Cards */}
-      {secondaryGuides.length > 0 && (
-        <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {secondaryGuides.map((guide) => (
-            <div
-              key={`mid-${guide.slug}`}
-              className="relative rounded-2xl overflow-hidden bg-neutral-900 text-white group h-64 flex flex-col justify-end"
+            <Link
+              href={catBlock1.fullUrl}
+              className="text-xs font-semibold text-emerald-800 hover:underline"
             >
-              {guide.coverImage && (
-                <img
-                  src={guide.coverImage}
-                  alt={guide.title}
-                  className="absolute inset-0 w-full h-full object-cover opacity-60 group-hover:scale-105 transition duration-500"
-                />
-              )}
-              <div className="absolute inset-0 p-6 flex flex-col justify-end bg-gradient-to-t from-black/80 via-black/30 to-transparent">
-                <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-                  Featured Guide
-                </span>
-                <h3 className="text-lg font-bold mt-1">{guide.title}</h3>
-                <Link
-                  href={`/articles/${guide.slug}`}
-                  className="mt-2 inline-flex items-center text-xs font-semibold text-white hover:underline"
-                >
-                  Read Guide &rarr;
-                </Link>
-              </div>
-            </div>
-          ))}
+              View Collection &rarr;
+            </Link>
+          </div>
+          <StackedProductGrid products={catBlock1.products} />
         </section>
       )}
 
-      {/* 6. Bottom Random Subcategory Section */}
-      <section>
-        <div className="flex items-center justify-between tracking-tight mb-4">
-          <div>
-            <h2 className="text-2xl font-bold text-neutral-900">{randomSubTitle}</h2>
-            <p className="text-xs text-neutral-500">Handpicked recent selections from our catalog.</p>
-          </div>
-          <Link href={randomSubUrl} className="text-xs font-semibold text-emerald-800 hover:underline">
-            View Collection &rarr;
-          </Link>
-        </div>
-        {bottomSectionProducts.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-            {bottomSectionProducts.map((product) => (
-              <ProductCard key={product.id} product={product} />
-            ))}
-          </div>
-        ) : (
-          <p className="text-xs text-neutral-500">No products available in this subcategory right now.</p>
-        )}
-      </section>
+      {/* [Selected Article/Banner 5] [Selected Article/Banner 6] */}
+      <ArticleBannerPair guides={midPair2} compact />
 
+      {/* 8x Selected Category 2 (Stacked 4 per Row) */}
+      {catBlock2 && (
+        <section>
+          <div className="flex items-center justify-between tracking-tight mb-4">
+            <div>
+              <h2 className="text-2xl font-bold text-neutral-900">{catBlock2.name}</h2>
+              <p className="text-xs text-neutral-500">
+                Handpicked recent selections from our catalog.
+              </p>
+            </div>
+            <Link
+              href={catBlock2.fullUrl}
+              className="text-xs font-semibold text-emerald-800 hover:underline"
+            >
+              View Collection &rarr;
+            </Link>
+          </div>
+          <StackedProductGrid products={catBlock2.products} />
+        </section>
+      )}
+
+      {/* [Selected Article/Banner 7] [Selected Article/Banner 8] */}
+      <ArticleBannerPair guides={midPair3} compact />
+
+      {/* 8x Selected Category 3 (Stacked 4 per Row) */}
+      {catBlock3 && (
+        <section>
+          <div className="flex items-center justify-between tracking-tight mb-4">
+            <div>
+              <h2 className="text-2xl font-bold text-neutral-900">{catBlock3.name}</h2>
+              <p className="text-xs text-neutral-500">
+                Handpicked recent selections from our catalog.
+              </p>
+            </div>
+            <Link
+              href={catBlock3.fullUrl}
+              className="text-xs font-semibold text-emerald-800 hover:underline"
+            >
+              View Collection &rarr;
+            </Link>
+          </div>
+          <StackedProductGrid products={catBlock3.products} />
+        </section>
+      )}
     </main>
   );
 }
