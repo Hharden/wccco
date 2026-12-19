@@ -195,17 +195,27 @@ export default async function ProductDetailPage({
 
             {/* Formatted Description with ReactMarkdown */}
             <div className="text-sm leading-relaxed text-neutral-600">
-              <ReactMarkdown
-                components={{
-                  ul: ({ children }) => (
-                    <ul className="list-disc pl-5 my-3 space-y-1">{children}</ul>
-                  ),
-                  li: ({ children }) => <li className="text-neutral-600">{children}</li>,
-                  p: ({ children }) => <p className="mb-2">{children}</p>,
-                }}
-              >
-                {product.description}
-              </ReactMarkdown>
+            <ReactMarkdown
+  components={{
+    h2: ({ children }) => (
+      <h2 className="text-lg font-bold text-neutral-900 mt-5 mb-2">{children}</h2>
+    ),
+    h3: ({ children }) => (
+      <h3 className="text-base font-semibold text-neutral-900 mt-4 mb-1.5">{children}</h3>
+    ),
+    strong: ({ children }) => (
+      <strong className="font-semibold text-neutral-900">{children}</strong>
+    ),
+    ul: ({ children }) => (
+      <ul className="list-disc pl-5 my-3 space-y-1">{children}</ul>
+    ),
+    li: ({ children }) => <li className="text-neutral-600">{children}</li>,
+    p: ({ children }) => <p className="mb-2">{children}</p>,
+  }}
+>
+  {product.description}
+</ReactMarkdown>
+
             </div>
 
             {product.tags && product.tags.length > 0 && (
