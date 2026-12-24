@@ -3,13 +3,17 @@ import ProductCard from "./ProductCard";
 
 interface ArticleProductCardProps {
   slug: string;
+  badge?: string;
 }
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-export default async function ArticleProductCard({ slug }: ArticleProductCardProps) {
+export default async function ArticleProductCard({
+  slug,
+  badge,
+}: ArticleProductCardProps) {
   const { data: product } = await supabase
     .from("products")
     .select("*")
@@ -22,7 +26,7 @@ export default async function ArticleProductCard({ slug }: ArticleProductCardPro
 
   return (
     <div className="not-prose w-full h-full">
-      <ProductCard product={product} />
+      <ProductCard product={product} badge={badge} />
     </div>
   );
 }
