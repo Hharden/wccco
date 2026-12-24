@@ -10,31 +10,84 @@ const mdxComponents = {
   ArticleProductCard,
 };
 
+interface ArticleMeta {
+  slug: string;
+  title: string;
+  description: string;
+  publishedAt: string;
+  coverImage: string;
+  gender: "men" | "women" | "unisex";
+  category: string;
+  tags: string[];
+  relatedArticles: string[];
+}
+
+interface ArticleData extends ArticleMeta {
+  content: string;
+}
+
+function normalizeTags(tags: unknown): string[] {
+  if (Array.isArray(tags)) {
+    return tags
+      .map((tag) => String(tag).toLowerCase().trim())
+      .filter(Boolean);
+  }
+  if (typeof tags === "string") {
+    return tags
+      .split(",")
+      .map((tag) => tag.toLowerCase().trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function normalizeSlugs(related: unknown): string[] {
+  if (Array.isArray(related)) {
+    return related.map((slug) => String(slug).trim()).filter(Boolean);
+  }
+  if (typeof related === "string") {
+    return related
+      .split(",")
+      .map((slug) => slug.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
 // Helper function to detect gender from frontmatter, slug, or title
-function determineGender(data: { gender?: string; title?: string }, slug: string): "men" | "women" | "unisex" {
+function determineGender(
+  data: { gender?: string; title?: string },
+  slug: string
+): "men" | "women" | "unisex" {
   if (data.gender) {
     const g = data.gender.toLowerCase();
     if (g.includes("men") || g === "m" || g.includes("mens")) return "men";
-    if (g.includes("women") || g === "w" || g.includes("womens") || g.includes("ladies") || g.includes("female")) return "women";
+    if (
+      g.includes("women") ||
+      g === "w" ||
+      g.includes("womens") ||
+      g.includes("ladies") ||
+      g.includes("female")
+    ) {
+      return "women";
+    }
   }
 
   const textToCheck = `${slug} ${data.title || ""}`.toLowerCase();
-  
-  // Check for women's keywords
+
   if (
-    textToCheck.includes("women") || 
-    textToCheck.includes("womens") || 
-    textToCheck.includes("ladies") || 
+    textToCheck.includes("women") ||
+    textToCheck.includes("womens") ||
+    textToCheck.includes("ladies") ||
     textToCheck.includes("female") ||
-    textToCheck.includes("beanies") // adjust based on your specific filenames/titles if needed
+    textToCheck.includes("beanies")
   ) {
     return "women";
   }
 
-  // Check for men's keywords
   if (
-    textToCheck.includes("men") || 
-    textToCheck.includes("mens") || 
+    textToCheck.includes("men") ||
+    textToCheck.includes("mens") ||
     textToCheck.includes("male") ||
     textToCheck.includes("gentlemen") ||
     textToCheck.includes("flannel")
@@ -45,7 +98,83 @@ function determineGender(data: { gender?: string; title?: string }, slug: string
   return "unisex";
 }
 
-async function getArticleBySlug(slug: string) {
+function stableTieBreaker(slug: string): number {
+  let hash = 0;
+  for (let i = 0; i < slug.length; i++) {
+    hash = (hash * 31 + slug.charCodeAt(i)) % 100000;
+  }
+  return hash / 100000;
+}
+
+function scoreRelatedArticle(current: ArticleMeta, candidate: ArticleMeta): number {
+  let score = 0;
+
+  if (current.gender !== "unisex") {
+    if (candidate.gender === current.gender) score += 100;
+    else if (candidate.gender === "unisex") score += 25;
+    else score -= 60;
+  } else if (candidate.gender === "unisex") {
+    score += 20;
+  }
+
+  if (
+    current.category &&
+    candidate.category &&
+    current.category === candidate.category
+  ) {
+    score += 45;
+  }
+
+  const currentTags = new Set(current.tags);
+  const sharedTags = candidate.tags.filter((tag) => currentTags.has(tag)).length;
+  score += sharedTags * 20;
+
+  const currentWords = new Set(
+    `${current.slug} ${current.title}`
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((word) => word.length > 3)
+  );
+  const candidateWords = `${candidate.slug} ${candidate.title}`
+    .toLowerCase()
+    .split(/[^a-z0-9]+/);
+  const wordOverlap = candidateWords.filter((word) => currentWords.has(word)).length;
+  score += Math.min(wordOverlap, 4) * 5;
+
+  return score + stableTieBreaker(candidate.slug);
+}
+
+function getAllArticleMeta(): ArticleMeta[] {
+  const articlesDirectory = path.join(process.cwd(), "app", "content", "articles");
+
+  if (!fs.existsSync(articlesDirectory)) {
+    return [];
+  }
+
+  return fs
+    .readdirSync(articlesDirectory)
+    .filter((filename) => filename.endsWith(".mdx"))
+    .map((filename) => {
+      const slug = filename.replace(/\.mdx$/, "");
+      const filePath = path.join(articlesDirectory, filename);
+      const fileContent = fs.readFileSync(filePath, "utf-8");
+      const { data } = matter(fileContent);
+
+      return {
+        slug,
+        title: data.title || slug,
+        description: data.description || "",
+        publishedAt: data.publishedAt || "",
+        coverImage: data.coverImage || "",
+        gender: determineGender(data, slug),
+        category: String(data.category || "").toLowerCase().trim(),
+        tags: normalizeTags(data.tags),
+        relatedArticles: normalizeSlugs(data.relatedArticles),
+      };
+    });
+}
+
+async function getArticleBySlug(slug: string): Promise<ArticleData | null> {
   const articlesDirectory = path.join(process.cwd(), "app", "content", "articles");
   const filePath = path.join(articlesDirectory, `${slug}.mdx`);
 
@@ -59,67 +188,51 @@ async function getArticleBySlug(slug: string) {
 
   return {
     slug,
-    title: data.title,
-    description: data.description,
-    publishedAt: data.publishedAt,
-    coverImage: data.coverImage,
+    title: data.title || slug,
+    description: data.description || "",
+    publishedAt: data.publishedAt || "",
+    coverImage: data.coverImage || "",
     gender,
+    category: String(data.category || "").toLowerCase().trim(),
+    tags: normalizeTags(data.tags),
+    relatedArticles: normalizeSlugs(data.relatedArticles),
     content,
   };
 }
 
-async function getRelatedArticles(currentSlug: string, currentGender: string) {
-  const articlesDirectory = path.join(process.cwd(), "app", "content", "articles");
+async function getRelatedArticles(
+  current: ArticleMeta,
+  limit = 3
+): Promise<ArticleMeta[]> {
+  const candidates = getAllArticleMeta().filter((a) => a.slug !== current.slug);
+  const bySlug = new Map(candidates.map((a) => [a.slug, a]));
 
-  if (!fs.existsSync(articlesDirectory)) {
-    return [];
+  const picked: ArticleMeta[] = [];
+  for (const targetSlug of current.relatedArticles) {
+    const match = bySlug.get(targetSlug);
+    if (match && !picked.some((p) => p.slug === match.slug)) {
+      picked.push(match);
+    }
+    if (picked.length === limit) {
+      return picked;
+    }
   }
 
-  const filenames = fs.readdirSync(articlesDirectory);
+  const remaining = candidates.filter(
+    (candidate) => !picked.some((p) => p.slug === candidate.slug)
+  );
+  const sameOrUnisex = remaining.filter((candidate) =>
+    current.gender === "unisex"
+      ? true
+      : candidate.gender === current.gender || candidate.gender === "unisex"
+  );
+  const pool = sameOrUnisex.length > 0 ? sameOrUnisex : remaining;
 
-  const allArticles = filenames
-    .filter((filename) => filename.endsWith(".mdx"))
-    .map((filename) => {
-      const slug = filename.replace(/\.mdx$/, "");
-      const filePath = path.join(articlesDirectory, filename);
-      const fileContent = fs.readFileSync(filePath, "utf-8");
-      const { data } = matter(fileContent);
-      const gender = determineGender(data, slug);
+  const filled = pool.sort(
+    (a, b) => scoreRelatedArticle(current, b) - scoreRelatedArticle(current, a)
+  );
 
-      return {
-        slug,
-        title: data.title || slug,
-        description: data.description || "",
-        publishedAt: data.publishedAt || "",
-        coverImage: data.coverImage || "",
-        gender,
-      };
-    })
-    .filter((article) => article.slug !== currentSlug);
-
-  // 1. Filter strictly for articles matching the current article's gender
-  let matched = allArticles.filter((article) => article.gender === currentGender);
-
-  // 2. If not enough same-gender articles exist, fill with unisex
-  if (matched.length < 6) {
-    const unisex = allArticles.filter(
-      (article) => article.gender === "unisex" && !matched.some((m) => m.slug === article.slug)
-    );
-    matched = [...matched, ...unisex];
-  }
-
-  // 3. If still under 6, fill with remaining articles
-  if (matched.length < 6) {
-    const remaining = allArticles.filter(
-      (article) => !matched.some((m) => m.slug === article.slug)
-    );
-    matched = [...matched, ...remaining];
-  }
-
-  // 4. Shuffle or sort so different pages don't render the exact same sequence
-  const shuffled = matched.sort(() => 0.5 - Math.random());
-
-  return shuffled.slice(0, 6);
+  return [...picked, ...filled].slice(0, limit);
 }
 
 export async function generateMetadata({
@@ -155,7 +268,7 @@ export default async function ArticlePage({
     notFound();
   }
 
-  const relatedArticles = await getRelatedArticles(slug, article.gender);
+  const relatedArticles = await getRelatedArticles(article, 3);
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
