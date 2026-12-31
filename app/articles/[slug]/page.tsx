@@ -15,6 +15,7 @@ interface ArticleMeta {
   title: string;
   description: string;
   publishedAt: string;
+  updatedAt?: string;
   coverImage: string;
   gender: "men" | "women" | "unisex";
   category: string;
@@ -165,6 +166,7 @@ function getAllArticleMeta(): ArticleMeta[] {
         title: data.title || slug,
         description: data.description || "",
         publishedAt: data.publishedAt || "",
+        updatedAt: data.updatedAt || "",
         coverImage: data.coverImage || "",
         gender: determineGender(data, slug),
         category: String(data.category || "").toLowerCase().trim(),
@@ -191,6 +193,7 @@ async function getArticleBySlug(slug: string): Promise<ArticleData | null> {
     title: data.title || slug,
     description: data.description || "",
     publishedAt: data.publishedAt || "",
+    updatedAt: data.updatedAt || "",
     coverImage: data.coverImage || "",
     gender,
     category: String(data.category || "").toLowerCase().trim(),
@@ -272,15 +275,25 @@ export default async function ArticlePage({
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      {/* Title & Published Date */}
+      {/* Title & Dates */}
       <div className="mb-6">
         <h1 className="text-3xl sm:text-4xl font-bold text-neutral-900 tracking-tight">
           {article.title}
         </h1>
 
-        {article.publishedAt && (
+        {(article.publishedAt || article.updatedAt) && (
           <p className="text-sm text-neutral-500 mt-2">
-            {article.publishedAt}
+            {article.publishedAt && <span>Published {article.publishedAt}</span>}
+            {article.publishedAt &&
+              article.updatedAt &&
+              article.updatedAt !== article.publishedAt && (
+                <span className="mx-2 text-neutral-300">•</span>
+              )}
+            {article.updatedAt && article.updatedAt !== article.publishedAt && (
+              <span className="font-medium text-neutral-300">
+                Updated {article.updatedAt}
+              </span>
+            )}
           </p>
         )}
       </div>
@@ -332,9 +345,11 @@ export default async function ArticlePage({
                       {related.description}
                     </p>
                   )}
-                  {related.publishedAt && (
+                  {(related.updatedAt || related.publishedAt) && (
                     <span className="mt-4 text-xs text-neutral-400">
-                      {related.publishedAt}
+                      {related.updatedAt && related.updatedAt !== related.publishedAt
+                        ? `Updated ${related.updatedAt}`
+                        : related.publishedAt}
                     </span>
                   )}
                 </div>
